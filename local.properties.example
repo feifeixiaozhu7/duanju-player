@@ -1,0 +1,9 @@
+# Copy to local.properties (which is git-ignored) and fill in your paths.
+sdk.dir=/path/to/Android/sdk
+
+# Optional release signing. Without these, release builds use the
+# debug signature and still install fine for personal use.
+# keystore.file=/path/to/your.keystore
+# keystore.password=your-store-password
+# keystore.alias=your-key-alias
+# keystore.keyPassword=your-key-password

@@ -1,0 +1,85 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Optional release signing. Configure in local.properties (never commit it)
+// or via environment variables:
+//   keystore.file / KEYSTORE_FILE
+//   keystore.password / KEYSTORE_PASSWORD
+//   keystore.alias / KEYSTORE_ALIAS
+//   keystore.keyPassword / KEYSTORE_KEY_PASSWORD (defaults to store password)
+// Without a keystore, release builds fall back to the debug signature,
+// so a fresh clone builds out of the box.
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def cfg = { String prop, String env ->
+    localProps.getProperty(prop) ?: System.getenv(env)
+}
+def keystoreFile = cfg('keystore.file', 'KEYSTORE_FILE')
+def keystorePass = cfg('keystore.password', 'KEYSTORE_PASSWORD')
+def keyAliasName = cfg('keystore.alias', 'KEYSTORE_ALIAS')
+def keyPass = cfg('keystore.keyPassword', 'KEYSTORE_KEY_PASSWORD') ?: keystorePass
+def hasReleaseKeystore = keystoreFile && keystorePass && keyAliasName &&
+        file(keystoreFile).exists()
+
+android {
+    namespace 'aiko.duanju'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'aiko.duanju'
+        minSdk 24
+        targetSdk 34
+        versionCode 240
+        versionName '2.4'
+    }
+
+    if (hasReleaseKeystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystoreFile)
+                storePassword keystorePass
+                keyAlias keyAliasName
+                keyPassword keyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+        }
+    }
+
+    lint { checkReleaseBuilds = false }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        // Media3 references Java 8+/API-26 library APIs (e.g. java.nio.file);
+        // desugar so minSdk 24 devices don't crash loading player classes.
+        coreLibraryDesugaringEnabled true
+    }
+
+    // Flat layout: sources in ../src, resources in ../res
+    sourceSets {
+        main {
+            manifest.srcFile '../AndroidManifest.xml'
+            java.srcDirs = ['../src']
+            res.srcDirs = ['../res']
+        }
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-datasource:1.4.1'
+    implementation 'androidx.viewpager2:viewpager2:1.1.0'
+}

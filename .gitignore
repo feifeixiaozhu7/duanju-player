@@ -1,0 +1,19 @@
+# Android / Gradle
+.gradle/
+app/build/
+build/
+local.properties
+*.apk
+*.aab
+*.idsig
+
+# Signing material — never commit
+*.keystore
+*.jks
+*.pass
+
+# Logs / misc
+*.log
+.DS_Store
+.idea/
+*.iml
