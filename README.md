@@ -2,7 +2,7 @@
 
 一个为自托管短剧收藏打造的 Android 播放器：把电脑 / NAS 上的短剧文件夹通过 WebDAV 共享出来，手机上像刷红果短剧一样上下滑切换集数，自动续播、自动连播。
 
-- 包名：`aiko.duanju`，当前版本 2.4（versionCode 240）
+- 包名：`aiko.duanju`，当前版本 2.5（versionCode 250）
 - 最低系统：Android 7.0（API 24）
 - 内核：Media3 ExoPlayer 1.4.1 + ViewPager2 竖向翻页
 

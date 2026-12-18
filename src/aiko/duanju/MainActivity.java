@@ -32,7 +32,6 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -2131,7 +2130,11 @@ public class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
-        box.addView(sb);
+        // Explicit MATCH_PARENT so the slider can never overflow the
+        // dialog content panel on narrow screens.
+        box.addView(sb, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         dialogBuilder().setTitle("屏幕亮度").setView(box)
                 .setPositiveButton("完成", (d, w) -> showControls())
                 .setOnCancelListener(d -> showControls())
@@ -2186,48 +2189,66 @@ public class MainActivity extends Activity {
 
     void showEpisodes() {
         cancelHideControls();
-        // Adaptive grid: derive column count and button width from the
-        // actual screen width so no episode is clipped in portrait or
-        // landscape (fixed 58dp x 5 overflowed narrower dialogs).
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int dialogW = (int) (screenW * 0.92f);
-        int gridPad = dp(14) * 2;
-        int avail = dialogW - gridPad;
-        int cols = Math.max(4, Math.min(8, avail / dp(60)));
-        int btnW = avail / cols - dp(8);
+        // Weight-based rows, no pixel estimation: the dialog theme caps
+        // the actual window width below the requested 92% of screen and
+        // adds its own content-panel padding, so any precomputed fixed
+        // button width can overflow and clip the last column (v2.3/v2.4
+        // bug). Each row is a horizontal LinearLayout whose buttons use
+        // layout_weight=1 with width 0, so they always split whatever
+        // width the dialog really gives us.
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cols = dm.widthPixels > dm.heightPixels ? 8 : 5;
         ScrollView sv = new ScrollView(this);
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(cols);
-        grid.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout box = col();
+        box.setPadding(dp(14), dp(10), dp(14), dp(10));
         AlertDialog dlg = dialogBuilder().setTitle("选集（共 " + playList.size() + " 集）")
                 .setView(sv).setNegativeButton("关闭", (d, w) -> showControls())
                 .setOnCancelListener(d -> showControls())
                 .create();
-        for (int i = 0; i < playList.size(); i++) {
-            final int idx = i;
-            Button b = btn(String.valueOf(i + 1), i == playIndex ? ACCENT : CARD2, TEXT);
-            b.setPadding(0, 0, 0, 0);
-            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-            lp.width = btnW; lp.height = dp(48);
-            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-            b.setLayoutParams(lp);
-            b.setOnClickListener(v -> {
-                dlg.dismiss();
-                if (idx != playIndex) {
-                    saveResume();
-                    wantPlay = true;
-                    pager.setCurrentItem(idx, Math.abs(idx - playIndex) <= 2);
+        for (int r = 0; r * cols < playList.size(); r++) {
+            LinearLayout rowL = row();
+            rowL.setWeightSum(cols);
+            for (int c = 0; c < cols; c++) {
+                int i = r * cols + c;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        0, dp(48), 1f);
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                if (i >= playList.size()) {
+                    // spacer keeps last-row buttons the same width
+                    View sp = new View(this);
+                    sp.setLayoutParams(lp);
+                    rowL.addView(sp);
+                    continue;
                 }
-                showControls();
-            });
-            grid.addView(b);
+                final int idx = i;
+                Button b = btn(String.valueOf(i + 1),
+                        i == playIndex ? ACCENT : CARD2, TEXT);
+                b.setPadding(0, 0, 0, 0);
+                b.setMinWidth(0);
+                b.setMinimumWidth(0);
+                b.setMinHeight(0);
+                b.setMinimumHeight(0);
+                b.setGravity(Gravity.CENTER);
+                b.setLayoutParams(lp);
+                b.setOnClickListener(v -> {
+                    dlg.dismiss();
+                    if (idx != playIndex) {
+                        saveResume();
+                        wantPlay = true;
+                        pager.setCurrentItem(idx, Math.abs(idx - playIndex) <= 2);
+                    }
+                    showControls();
+                });
+                rowL.addView(b);
+            }
+            box.addView(rowL, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        sv.addView(grid);
+        sv.addView(box, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
         dlg.show();
-        if (dlg.getWindow() != null) {
-            dlg.getWindow().setLayout(dialogW,
-                    android.view.WindowManager.LayoutParams.WRAP_CONTENT);
-        }
     }
 
     void startTicker() {
