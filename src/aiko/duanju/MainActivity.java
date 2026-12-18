@@ -9,7 +9,9 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Outline;
 import android.graphics.Matrix;
 import android.graphics.Typeface;
@@ -325,6 +327,38 @@ public class MainActivity extends Activity {
     // ---------- ui helpers ----------
     TextView tv(String s, int sp, int color, boolean bold) {
         TextView t = new TextView(this);
+        t.setText(s); t.setTextSize(sp); t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    /** TextView with an outline drawn under the fill, for text over photos. */
+    static class StrokeTextView extends TextView {
+        int strokeColor = Color.TRANSPARENT;
+        float strokeWidthPx = 0;
+        StrokeTextView(Context c) { super(c); }
+        void setStroke(int color, float widthPx) {
+            strokeColor = color; strokeWidthPx = widthPx; invalidate();
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            if (strokeWidthPx <= 0 || Color.alpha(strokeColor) == 0) {
+                super.onDraw(canvas); return;
+            }
+            Paint p = getPaint();
+            int fill = getCurrentTextColor();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(strokeWidthPx);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(strokeColor);
+            super.onDraw(canvas);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(fill);
+            super.onDraw(canvas);
+        }
+    }
+
+    StrokeTextView stv(String s, int sp, int color, boolean bold) {
+        StrokeTextView t = new StrokeTextView(this);
         t.setText(s); t.setTextSize(sp); t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
@@ -861,17 +895,19 @@ public class MainActivity extends Activity {
                     ImageView bgImg = new ImageView(this);
                     bgImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     card.addView(bgImg, new FrameLayout.LayoutParams(-1, -1));
-                    View shade = new View(this);
-                    shade.setBackgroundColor(Color.parseColor("#A6000000"));
-                    card.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+                    // No blur, no dark shade: clear screenshot, text gets an
+                    // outline colored from the screenshot (see loadResumeThumb).
+                    // Until the frame loads (or if it fails) text uses theme
+                    // colors on the plain card background.
                     LinearLayout cardText = col();
                     cardText.setPadding(dp(16), dp(14), dp(16), dp(14));
-                    TextView label = tv("继续观看", 13, Color.parseColor("#FF8FA8"), true);
+                    StrokeTextView label = stv("继续观看", 13, ACCENT, true);
                     cardText.addView(label);
-                    TextView n = tv(it.name, 17, WHITE, true); n.setPadding(0, dp(4), 0, dp(2)); cardText.addView(n);
-                    cardText.addView(tv("第 " + (idx + 1) + " / " + arr.length() + " 集 · 已播放 " + fmtTime(o.optInt("pos", 0)), 13, Color.parseColor("#E8E8F0"), false));
+                    StrokeTextView n = stv(it.name, 17, TEXT, true); n.setPadding(0, dp(4), 0, dp(2)); cardText.addView(n);
+                    StrokeTextView info = stv("第 " + (idx + 1) + " / " + arr.length() + " 集 · 已播放 " + fmtTime(o.optInt("pos", 0)), 13, SUB, false);
+                    cardText.addView(info);
                     card.addView(cardText, new FrameLayout.LayoutParams(-1, -2));
-                    loadResumeThumb(bgImg, it, o.optInt("pos", 0));
+                    loadResumeThumb(bgImg, it, o.optInt("pos", 0), label, n, info);
                     final int fIdx = idx; final int fPos = o.optInt("pos", 0);
                     final String fCtx = o.optString("context", "");
                     final List<Item> resumeItems = new ArrayList<Item>();
@@ -1887,14 +1923,14 @@ public class MainActivity extends Activity {
             if (playIndex < 0 || playIndex >= playList.size()) return;
             PageHolder h = holders.get(playIndex);
             if (h == null || h.texture == null || !h.texture.isAvailable()) return;
-            Bitmap bmp = h.texture.getBitmap(480, 270);
+            Bitmap bmp = h.texture.getBitmap(720, 405);
             if (bmp == null) return;
             String url = playList.get(playIndex).url;
             io.execute(() -> {
                 try {
                     File f = new File(getFilesDir(), "resume_thumb.jpg");
                     FileOutputStream out = new FileOutputStream(f);
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 72, out);
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, out);
                     out.close();
                     prefs.edit().putString("resumeThumbUrl", url).apply();
                 } catch (Exception ignored) {}
@@ -1902,19 +1938,65 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    Bitmap blurBitmap(Bitmap src) {
+    /**
+     * Outline color for white text over a screenshot: follows the frame's
+     * dominant hue (saturation-weighted hue histogram), darkened enough
+     * that white fill stays readable on any background. Near-grayscale
+     * frames get a dark neutral derived from their average luminance.
+     */
+    int strokeColorFor(Bitmap src) {
         try {
-            int w = 28;
+            int w = 64;
             int h = Math.max(1, src.getHeight() * w / Math.max(1, src.getWidth()));
             Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
-            return Bitmap.createScaledBitmap(small, 560, Math.max(1, 560 * h / w), true);
+            double[] bins = new double[36];
+            double satSum = 0, lumSum = 0;
+            int total = 0, colorful = 0;
+            float[] hsv = new float[3];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int px = small.getPixel(x, y);
+                    lumSum += (0.299 * Color.red(px) + 0.587 * Color.green(px)
+                            + 0.114 * Color.blue(px)) / 255.0;
+                    total++;
+                    Color.colorToHSV(px, hsv);
+                    if (hsv[1] > 0.25f && hsv[2] > 0.15f) {
+                        bins[(int) (hsv[0] / 10) % 36] += hsv[1];
+                        satSum += hsv[1];
+                        colorful++;
+                    }
+                }
+            }
+            double lum = total > 0 ? lumSum / total : 0.5;
+            float v = lum > 0.6 ? 0.20f : lum > 0.35 ? 0.26f : 0.34f;
+            if (colorful < total * 0.08) {
+                int g = Math.round(255 * v);
+                return Color.rgb(g, g, Math.min(255, g + 6));
+            }
+            int best = 0;
+            double bestW = -1;
+            for (int i = 0; i < 36; i++) {
+                double weight = bins[i] + 0.5 * (bins[(i + 35) % 36] + bins[(i + 1) % 36]);
+                if (weight > bestW) { bestW = weight; best = i; }
+            }
+            float hue = best * 10 + 5;
+            float sat = (float) Math.max(0.45, Math.min(0.85, satSum / colorful * 1.1));
+            return Color.HSVToColor(new float[]{hue, sat, v});
         } catch (Exception e) {
-            return src;
+            return Color.parseColor("#2A2A30");
         }
     }
 
-    /** Async: cached frame if it matches, else retriever frame from remote. */
-    void loadResumeThumb(ImageView iv, Item it, int posMs) {
+    Bitmap scaleDown(Bitmap src, int maxW) {
+        if (src.getWidth() <= maxW) return src;
+        int h = Math.max(1, src.getHeight() * maxW / src.getWidth());
+        return Bitmap.createScaledBitmap(src, maxW, h, true);
+    }
+
+    /** Async: cached frame if it matches, else retriever frame from remote.
+     *  Shows the frame sharp (no blur/shade) and outlines card text in a
+     *  darkened version of the frame's dominant color. */
+    void loadResumeThumb(ImageView iv, Item it, int posMs, StrokeTextView... texts) {
         io.execute(() -> {
             Bitmap bmp = null;
             try {
@@ -1935,8 +2017,9 @@ public class MainActivity extends Activity {
                             MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     mmr.release();
                     if (bmp != null) {
+                        bmp = scaleDown(bmp, 960);
                         FileOutputStream out = new FileOutputStream(f);
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 72, out);
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out);
                         out.close();
                         prefs.edit().putString("resumeThumbUrl", it.url).apply();
                     }
@@ -1945,8 +2028,17 @@ public class MainActivity extends Activity {
                 AppLog.error("THUMB", "load failed", e);
             }
             if (bmp != null) {
-                Bitmap blurred = blurBitmap(bmp);
-                ui.post(() -> { if (screen.equals("home")) iv.setImageBitmap(blurred); });
+                final Bitmap sharp = bmp;
+                final int stroke = strokeColorFor(bmp);
+                ui.post(() -> {
+                    if (!screen.equals("home")) return;
+                    iv.setImageBitmap(sharp);
+                    for (StrokeTextView t : texts) {
+                        t.setTextColor(WHITE);
+                        t.setStroke(stroke, Math.max(3f,
+                                1.3f * getResources().getDisplayMetrics().density));
+                    }
+                });
             }
         });
     }

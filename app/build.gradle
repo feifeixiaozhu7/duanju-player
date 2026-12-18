@@ -33,8 +33,8 @@ android {
         applicationId 'aiko.duanju'
         minSdk 24
         targetSdk 34
-        versionCode 250
-        versionName '2.5'
+        versionCode 270
+        versionName '2.7'
     }
 
     if (hasReleaseKeystore) {
